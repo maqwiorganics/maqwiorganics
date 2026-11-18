@@ -1,5 +1,5 @@
 {
-  "revision": "2026-10-19-honey-spoons-7g-price-899",
+  "revision": "2026-11-18-cod-launch-strategy",
   "currency": "PKR",
   "country": "PK",
   "ordering_enabled": false,
@@ -80,5 +80,12 @@
       "final_pack_photography": "pending",
       "notes": "Do not claim recyclable, compostable, edible, heat-safe or suitable for hot drinks before validating actual food-contact material and use instructions. Honey is not suitable for infants under 12 months."
     }
-  ]
+  ],
+  "payment_strategy": {
+    "launch_method": "cash_on_delivery",
+    "other_methods_enabled": false,
+    "cod_status_after_order": "on-hold",
+    "public_checkout_activation_approved": false,
+    "activation_gate": "Owner final approval after completed end-to-end tests"
+  }
 }
