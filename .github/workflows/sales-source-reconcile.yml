@@ -1,0 +1,46 @@
+name: Reconcile live plugin source
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sales-source-reconcile.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reconcile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Identify live PHP revisions against Git history
+        env:
+          FTP_PASSWORD: ${{ secrets.INFINITYFREE_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib, ssl, os, hashlib, io, subprocess, json
+          root='wp-content/plugins/maqwi-store-core/'
+          names=['catalogue-release.php','maqwi-store-core.php','storefront-copy.php','storefront-preview.php','photography/manifest.json']
+          ftp=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25)
+          try:
+              ftp.connect('ftpupload.net',21)
+              ftp.login('if0_43106867',os.environ['FTP_PASSWORD']);ftp.prot_p()
+              for name in names:
+                  path=root+name
+                  data=io.BytesIO()
+                  def receive(chunk):
+                      if data.tell()+len(chunk)>1000000: raise ValueError('File exceeds limit')
+                      data.write(chunk)
+                  ftp.retrbinary('RETR /htdocs/'+path,receive)
+                  remote=data.getvalue()
+                  revisions=subprocess.check_output(['git','log','--all','--format=%H','--',path],text=True).splitlines()
+                  matches=[]
+                  for rev in revisions:
+                      p=subprocess.run(['git','show',rev+':'+path],capture_output=True)
+                      if p.returncode==0 and p.stdout==remote: matches.append(rev)
+                  print(json.dumps({'file':name,'sha256':hashlib.sha256(remote).hexdigest(),'matching_revisions':matches}))
+          finally:
+              ftp.close()
+          PY
