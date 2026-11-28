@@ -1,0 +1,52 @@
+name: Sales release live source preflight
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sales-release-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  snapshot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify live source against repository without writes
+        env:
+          FTP_PASSWORD: ${{ secrets.INFINITYFREE_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib, ssl, os, pathlib, hashlib, json, io
+          base = '/htdocs/wp-content/plugins/maqwi-store-core'
+          local = pathlib.Path('wp-content/plugins/maqwi-store-core')
+          report = {}
+          ftp = ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=25)
+          try:
+              ftp.connect('ftpupload.net', 21)
+              ftp.login('if0_43106867', os.environ['FTP_PASSWORD'])
+              ftp.prot_p()
+              for p in sorted(local.rglob('*')):
+                  if not p.is_file(): continue
+                  name = p.relative_to(local).as_posix()
+                  data = io.BytesIO()
+                  def receive(chunk):
+                      if data.tell() + len(chunk) > 1000000: raise ValueError('Remote file exceeds limit')
+                      data.write(chunk)
+                  ftp.retrbinary('RETR ' + base + '/' + name, receive)
+                  remote = hashlib.sha256(data.getvalue()).hexdigest()
+                  expected = hashlib.sha256(p.read_bytes()).hexdigest()
+                  report[name] = {'remote':remote, 'source':expected, 'match':remote==expected}
+              print(json.dumps(report, indent=2))
+              pathlib.Path('sales-preflight.json').write_text(json.dumps(report, indent=2))
+          finally:
+              ftp.close()
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sales-source-preflight
+          path: sales-preflight.json
+          retention-days: 3
+          if-no-files-found: error
