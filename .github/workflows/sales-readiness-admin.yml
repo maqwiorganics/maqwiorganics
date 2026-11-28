@@ -1,0 +1,83 @@
+name: Deploy native sales readiness admin
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sales-readiness-admin.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: maqwi-production-plugin-deploy
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      FTP_PASSWORD: ${{ secrets.INFINITYFREE_FTP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build from recovered live revision and lint
+        run: |
+          mkdir -p sales-release
+          git show 5ea0dc4335bdcaa5a60a44f3ad39feb1914a9499:wp-content/plugins/maqwi-store-core/business-setup.php > sales-release/original.php
+          cat sales-release/original.php ops/sales-readiness-admin.php.inc > sales-release/updated.php
+          php -l sales-release/updated.php
+      - name: Verify live baseline before backing up
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,os,io,hashlib,pathlib
+          root='/htdocs/wp-content/plugins/maqwi-store-core/'
+          ftp=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25)
+          def read(name):
+              b=io.BytesIO();ftp.retrbinary('RETR '+root+name,b.write);return b.getvalue()
+          try:
+              ftp.connect('ftpupload.net',21);ftp.login('if0_43106867',os.environ['FTP_PASSWORD']);ftp.prot_p()
+              assert hashlib.sha256(read('maqwi-store-core.php')).hexdigest()=='443ae784fc2b789730f51a6ba34872ed825c5c77cfd9eb11474c878130f777d2','Core changed; stop'
+              assert read('business-setup.php')==pathlib.Path('sales-release/original.php').read_bytes(),'Business module differs; stop'
+              print('Exact live baseline verified.')
+          finally: ftp.close()
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sales-readiness-source-backup
+          path: sales-release/original.php
+          retention-days: 30
+          if-no-files-found: error
+      - name: Guarded single-file deployment with rollback
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,os,io,hashlib,pathlib
+          root='/htdocs/wp-content/plugins/maqwi-store-core/'
+          target='business-setup.php'
+          temp='.maqwi-sales-'+os.environ['GITHUB_RUN_ID']+'.tmp'
+          original=pathlib.Path('sales-release/original.php').read_bytes()
+          updated=pathlib.Path('sales-release/updated.php').read_bytes()
+          ftp=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25)
+          def read(name):
+              b=io.BytesIO();ftp.retrbinary('RETR '+root+name,b.write);return b.getvalue()
+          def replace(data):
+              ftp.storbinary('STOR '+root+temp,io.BytesIO(data))
+              assert read(temp)==data,'Temporary upload verification failed'
+              ftp.rename(root+temp,root+target)
+          try:
+              ftp.connect('ftpupload.net',21);ftp.login('if0_43106867',os.environ['FTP_PASSWORD']);ftp.prot_p()
+              assert hashlib.sha256(read('maqwi-store-core.php')).hexdigest()=='443ae784fc2b789730f51a6ba34872ed825c5c77cfd9eb11474c878130f777d2'
+              assert read(target)==original,'Live module changed since backup'
+              try:
+                  replace(updated)
+                  assert read(target)==updated,'Readback failed'
+              except Exception:
+                  if read(target)!=original:
+                      replace(original)
+                      assert read(target)==original,'Rollback verification failed'
+                  raise
+              finally:
+                  try: ftp.delete(root+temp)
+                  except ftplib.error_perm: pass
+              print('Verified native admin module release; no order or database settings modified by deployment.')
+          finally: ftp.close()
+          PY
