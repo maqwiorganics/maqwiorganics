@@ -1,0 +1,29 @@
+name: Official domain cutover preflight
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/official-domain-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Inspect public DNS and trusted HTTPS without changing settings
+        run: |
+          for domain in maqwiorganics.com www.maqwiorganics.com maqwiorganics.gt.tc; do
+            echo "=== $domain ==="
+            for type in A AAAA CNAME; do dig +short "$domain" "$type"; done
+            echo "Nameservers:"
+            dig +short "$domain" NS
+            echo "Trusted HTTPS response:"
+            curl --max-time 15 -sS -o /dev/null -w 'HTTP %{http_code}, TLS verification %{ssl_verify_result}\n' "https://$domain/" || true
+            echo "Redirect destination (trusted TLS only):"
+            curl --max-time 15 -sS -I "https://$domain/" | grep -Ei '^(HTTP/|location:|server:|strict-transport-security:)' || true
+            echo "Certificate metadata (not a trust assertion):"
+            timeout 15 openssl s_client -connect "$domain:443" -servername "$domain" </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -dates -ext subjectAltName || true
+          done
+      - name: Official domain TLS gate
+        run: curl --max-time 20 --fail --silent --show-error --output /dev/null https://maqwiorganics.com/
