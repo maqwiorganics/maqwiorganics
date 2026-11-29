@@ -1,0 +1,46 @@
+name: Deploy Maqwi readiness repair
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/launch-readiness-repair.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: maqwi-production-plugin-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      FTP_PASSWORD: ${{ secrets.INFINITYFREE_FTP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build and validate scoped runtime files
+        run: |
+          mkdir -p readiness-original readiness-release
+          target=wp-content/plugins/maqwi-store-core
+          git show 5ea0dc4335bdcaa5a60a44f3ad39feb1914a9499:$target/business-setup.php > readiness-original/business-setup.php
+          git show a2d2960:ops/sales-readiness-admin.php.inc >> readiness-original/business-setup.php
+          git show 5ea0dc4335bdcaa5a60a44f3ad39feb1914a9499:$target/mail-transport.php > readiness-original/mail-transport.php
+          cat "$target/business-setup.php" ops/sales-readiness-admin.php.inc > readiness-release/business-setup.php
+          cp "$target/mail-transport.php" readiness-release/mail-transport.php
+          for file in readiness-release/*.php; do php -l "$file"; done
+          php tests/store-core.php
+          php tests/catalogue.php
+          python3 tests/deploy_plugin.py
+      - name: Verify live source baseline
+        run: python3 .github/scripts/deploy_readiness.py verify
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: readiness-source-backup-${{ github.run_id }}
+          path: readiness-original/
+          retention-days: 30
+          if-no-files-found: error
+      - name: Deploy and verify with rollback
+        run: python3 .github/scripts/deploy_readiness.py apply

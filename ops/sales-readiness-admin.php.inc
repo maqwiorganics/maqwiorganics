@@ -4,6 +4,10 @@ add_action( 'admin_menu', function () {
     add_submenu_page( 'woocommerce', 'Maqwi sales readiness', 'Maqwi sales readiness', 'manage_options', 'maqwi-sales-readiness', 'maqwi_sales_readiness_screen' );
 }, 90 );
 
+function maqwi_sales_site_matches() {
+    return 'https://maqwiorganics.com' === untrailingslashit( home_url() );
+}
+
 function maqwi_sales_readiness_screen() {
     if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'manage_woocommerce' ) ) { wp_die( 'Access denied.' ); }
     echo '<div class="wrap"><h1>Maqwi sales readiness</h1><p>Configuration evidence only. Public ordering and payments are not approved by this screen.</p>';
@@ -17,7 +21,7 @@ function maqwi_sales_readiness_screen() {
         'Shipping countries' => implode( ', ', (array) get_option( 'woocommerce_specific_ship_to_countries', array() ) ),
         'Global stock management' => get_option( 'woocommerce_manage_stock' ),
         'COD enabled in settings' => get_option( 'woocommerce_cod_settings', array() )['enabled'] ?? 'no',
-        'Transactional sender configuration' => function_exists( 'maqwi_transactional_mail_configured' ) && maqwi_transactional_mail_configured() ? 'configured; inbox delivery untested' : 'not configured',
+        'Transactional sender configuration' => function_exists( 'maqwi_transactional_mail_status' ) ? maqwi_transactional_mail_status() : 'Verify active mail transport and inbox delivery',
     );
     echo '<table class="widefat striped"><tbody>';
     foreach ( $rows as $name => $value ) { echo '<tr><th>' . esc_html( $name ) . '</th><td>' . esc_html( (string) $value ) . '</td></tr>'; }
@@ -34,14 +38,14 @@ function maqwi_sales_readiness_screen() {
             echo '<tr>'; foreach ( $cells as $cell ) { echo '<td>' . esc_html( (string) $cell ) . '</td>'; } echo '</tr>';
         }
     }
-    echo '</tbody></table><h2>Shipping zones</h2><table class="widefat striped"><thead><tr><th>Zone</th><th>Locations</th><th>Method</th><th>Enabled</th><th>Cost</th></tr></thead><tbody>';
+    echo '</tbody></table><h2>Shipping zones</h2><table class="widefat striped"><thead><tr><th>Zone / ID</th><th>Locations</th><th>Method / instance</th><th>Enabled</th><th>Cost</th></tr></thead><tbody>';
     $zones = WC_Shipping_Zones::get_zones();
     $zones[] = array( 'zone_id' => 0 );
     foreach ( $zones as $entry ) {
         $zone = new WC_Shipping_Zone( $entry['zone_id'] );
         $locations = array_map( function ( $loc ) { return $loc->type . ':' . $loc->code; }, $zone->get_zone_locations() );
         foreach ( $zone->get_shipping_methods() as $method ) {
-            echo '<tr>'; foreach ( array( $zone->get_zone_name(), implode( ', ', $locations ), $method->id, $method->enabled, $method->get_option( 'cost', '' ) ) as $cell ) { echo '<td>' . esc_html( (string) $cell ) . '</td>'; } echo '</tr>';
+            echo '<tr>'; foreach ( array( $zone->get_zone_name() . ' (#' . $zone->get_id() . ')', implode( ', ', $locations ), $method->id . ' (#' . $method->get_instance_id() . ')', $method->enabled, $method->get_option( 'cost', '' ) ) as $cell ) { echo '<td>' . esc_html( (string) $cell ) . '</td>'; } echo '</tr>';
         }
     }
     echo '</tbody></table><h2>One-time approved setup</h2>';
@@ -51,7 +55,7 @@ function maqwi_sales_readiness_screen() {
         echo '<p>Prior attempt locked. Review backup and records; do not replay.</p>';
     } else {
         try {
-            if ( untrailingslashit( home_url() ) !== 'https://maqwiorganics.gt.tc' ) { throw new RuntimeException( 'Unexpected site URL.' ); }
+            if ( ! maqwi_sales_site_matches() ) { throw new RuntimeException( 'Expected the official HTTPS storefront at maqwiorganics.com.' ); }
             maqwi_business_setup_preflight();
             echo '<p>Preflight passed. Take and verify a fresh full backup before applying. This uses the existing fixed business setup and keeps orders closed.</p><form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="maqwi_apply_sales_readiness">';
             wp_nonce_field( 'maqwi_apply_sales_readiness' );
@@ -67,7 +71,7 @@ function maqwi_sales_readiness_screen() {
 add_action( 'admin_post_maqwi_apply_sales_readiness', function () {
     if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'manage_woocommerce' ) ) { wp_die( 'Access denied.' ); }
     check_admin_referer( 'maqwi_apply_sales_readiness' );
-    if ( 'yes' !== ( $_POST['backup_verified'] ?? '' ) || untrailingslashit( home_url() ) !== 'https://maqwiorganics.gt.tc' || ! maqwi_brand_launch_mode() ) { wp_die( 'Launch guard, site or backup confirmation missing.' ); }
+    if ( 'yes' !== ( $_POST['backup_verified'] ?? '' ) || ! maqwi_sales_site_matches() || ! maqwi_brand_launch_mode() ) { wp_die( 'Launch guard, site or backup confirmation missing.' ); }
     try { maqwi_apply_approved_business_setup(); }
     catch ( Throwable $e ) { wp_die( esc_html( 'Setup stopped: ' . $e->getMessage() ) ); }
     wp_safe_redirect( admin_url( 'admin.php?page=maqwi-sales-readiness&maqwi_result=1' ) );
