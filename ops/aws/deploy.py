@@ -90,8 +90,7 @@ def apply():
 
     health(443, '/', '503')
     health(8443, '/', '200')
-    backup = STATE / commit
-    backup.mkdir(mode=0o700)
+    backup = Path(tempfile.mkdtemp(prefix=f'{commit}-', dir=STATE))
     for target, (old, _) in updates.items():
         path = backup / target.relative_to(ROOT)
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
