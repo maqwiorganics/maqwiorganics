@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - name: Check PHP, operational scripts, and store tests
         run: |
-          find wp-content/themes/maqwi-organics wp-content/plugins/maqwi-store-core -name '*.php' -print0 | xargs -0 -r -n1 php -l
+          find wp-content/themes/maqwi-organics wp-content/plugins/maqwi-store-core ops/aws -name '*.php' -print0 | xargs -0 -r -n1 php -l
           php tests/store-core.php
           php tests/catalogue.php
           python3 tests/deploy_plugin.py
