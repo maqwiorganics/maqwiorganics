@@ -225,7 +225,7 @@ add_filter( 'document_title_parts', function ( $parts ) {
     return $parts;
 } );
 add_action( 'wp_head', function () {
-    if ( ! is_front_page() ) { return; }
+    if ( ! is_front_page() || defined( 'RANK_MATH_VERSION' ) ) { return; }
     $description = 'Explore Maqwi Honey, Desi Ghee, Achaar and Itar. View pack sizes, prices and product details. Orders open soon.';
     $image = get_option( 'maqwi_collection_banner' ) ? wp_get_attachment_image_url( get_option( 'maqwi_collection_banner' ), 'full' ) : get_stylesheet_directory_uri() . '/assets/images/honey.webp';
     echo '<meta name="description" content="' . esc_attr( $description ) . '">' . "\n";
