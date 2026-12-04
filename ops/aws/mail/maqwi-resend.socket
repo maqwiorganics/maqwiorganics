@@ -1,0 +1,13 @@
+[Unit]
+Description=Maqwi local Resend submission socket
+
+[Socket]
+ListenStream=/run/maqwi-resend.sock
+SocketMode=0660
+SocketUser=root
+SocketGroup=maqwi_prod
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

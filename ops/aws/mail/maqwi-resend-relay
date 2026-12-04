@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Send bounded WooCommerce transactional mail to the fixed Resend endpoint."""
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+LIVE = Path('/etc/maqwi-mail-live')
+ENDPOINT = 'https://api.resend.com/emails'
+SIMULATOR = 'delivered@resend.dev'
+MAX_FRAME = 512 * 1024
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def valid_address(address):
+    return isinstance(address, str) and len(address) <= 254 and bool(
+        re.fullmatch(r"[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+", address)
+    )
+
+
+def send():
+    frame = sys.stdin.buffer.readline(MAX_FRAME + 1)
+    if not frame.endswith(b'\n') or len(frame) > MAX_FRAME:
+        return {'accepted': False, 'code': 'invalid-frame'}
+    mail = json.loads(frame)
+    receivers = mail.get('to')
+    if (not isinstance(receivers, list) or not 1 <= len(receivers) <= 10 or
+            not all(map(valid_address, receivers))):
+        return {'accepted': False, 'code': 'invalid-recipient'}
+
+    test = mail.get('test') is True
+    if test and receivers != [SIMULATOR]:
+        return {'accepted': False, 'code': 'test-recipient-denied'}
+    if not test and not LIVE.is_file():
+        return {'accepted': False, 'code': 'release-locked'}
+
+    subject = mail.get('subject')
+    body = mail.get('body')
+    content_type = mail.get('format')
+    if (not isinstance(subject, str) or not subject.strip() or len(subject) > 998 or
+            not isinstance(body, str) or not body or content_type not in ('html', 'text')):
+        return {'accepted': False, 'code': 'invalid-content'}
+
+    creds = Path(os.environ['CREDENTIALS_DIRECTORY'])
+    key = (creds / 'api-key').read_text().strip()
+    sender = (creds / 'sender').read_text().strip()
+    payload = {'from': sender, 'to': receivers, 'subject': subject, content_type: body}
+    reply_to = mail.get('reply_to')
+    if reply_to:
+        if not valid_address(reply_to):
+            return {'accepted': False, 'code': 'invalid-reply'}
+        payload['reply_to'] = reply_to
+
+    headers = {'Authorization': f'Bearer {key}', 'Content-Type': 'application/json',
+               'User-Agent': 'Maqwi-AWS-mail-relay'}
+    if test:
+        headers['Idempotency-Key'] = 'maqwi-aws-mail-relay-acceptance-v1'
+    request = Request(ENDPOINT, data=json.dumps(payload).encode(), headers=headers)
+    try:
+        with build_opener(NoRedirect).open(request, timeout=12) as response:
+            return {'accepted': bool(json.load(response).get('id')), 'provider_http': response.status}
+    except HTTPError as exc:
+        return {'accepted': False, 'provider_http': exc.code}
+    except URLError:
+        return {'accepted': False, 'code': 'transport-unavailable'}
+
+
+if __name__ == '__main__':
+    try:
+        result = send()
+    except (ValueError, TypeError, AttributeError, OSError, KeyError):
+        result = {'accepted': False, 'code': 'invalid-request'}
+    print(json.dumps(result), flush=True)
+    print('Maqwi Resend relay', result, file=sys.stderr, flush=True)

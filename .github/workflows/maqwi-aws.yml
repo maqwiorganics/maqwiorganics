@@ -28,7 +28,7 @@ jobs:
           php tests/store-core.php
           php tests/catalogue.php
           python3 tests/deploy_plugin.py
-          python3 -m py_compile ops/aws/deploy.py
+          python3 -m py_compile ops/aws/deploy.py ops/aws/mail/maqwi-resend-relay
           bash -n ops/aws/backup.sh
   deploy:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_commit == github.sha

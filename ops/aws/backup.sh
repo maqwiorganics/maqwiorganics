@@ -15,7 +15,22 @@ stage=$(mktemp -d "$store/.partial.XXXXXXXX")
 trap 'rm -rf --one-file-system -- "$stage"' EXIT
 mariadb-dump --lock-tables --quick --hex-blob "$db" | gzip -1 > "$stage/database.sql.gz"
 tar -C /var/www -czf "$stage/site.tar.gz" maqwi-production
-tar -C / -czf "$stage/host-config.tar.gz" etc/nginx etc/php/8.3/fpm/pool.d etc/systemd/system/maqwi-isolation.service
+host_config=(etc/nginx etc/php/8.3/fpm/pool.d etc/systemd/system/maqwi-isolation.service)
+for path in \
+    etc/systemd/system/maqwi-backup.service \
+    etc/systemd/system/maqwi-backup.timer \
+    etc/systemd/system/maqwi-wordpress-cron.service \
+    etc/systemd/system/maqwi-wordpress-cron.timer \
+    etc/systemd/system/maqwi-resend.socket \
+    etc/systemd/system/maqwi-resend@.service \
+    usr/local/libexec/maqwi-resend-relay \
+    etc/maqwi/resend-api-key \
+    etc/maqwi/resend-sender; do
+  if [[ -f "/$path" && ! -L "/$path" ]]; then
+    host_config+=( "$path" )
+  fi
+done
+tar -C / -czf "$stage/host-config.tar.gz" "${host_config[@]}"
 gzip -t "$stage/database.sql.gz"
 tar -tzf "$stage/site.tar.gz" >/dev/null
 tar -tzf "$stage/host-config.tar.gz" >/dev/null
