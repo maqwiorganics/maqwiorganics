@@ -1,0 +1,83 @@
+name: Maqwi AWS source validation and deployment
+on:
+  pull_request:
+    paths:
+      - 'wp-content/themes/maqwi-organics/**'
+      - 'wp-content/plugins/maqwi-store-core/**'
+      - 'ops/aws/**'
+      - '.github/workflows/maqwi-aws.yml'
+  workflow_dispatch:
+    inputs:
+      release_commit:
+        description: Reviewed main commit SHA matching the AWS release approval
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check PHP, operational scripts, and store tests
+        run: |
+          find wp-content/themes/maqwi-organics wp-content/plugins/maqwi-store-core ops/aws -name '*.php' -print0 | xargs -0 -r -n1 php -l
+          php tests/store-core.php
+          php tests/catalogue.php
+          python3 tests/deploy_plugin.py
+          python3 -m py_compile ops/aws/deploy.py ops/aws/mail/maqwi-resend-relay ops/aws/inspect-cloudflare.py
+          bash -n ops/aws/backup.sh
+          bash -n ops/aws/guards/manage.sh
+          bash -n ops/aws/prepare-github-environment.sh
+          sh -n ops/aws/guards/maqwi-isolation
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_commit == github.sha
+    needs: validate
+    environment: aws-production
+    concurrency:
+      group: maqwi-aws-source
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Package explicitly approved paths from the immutable commit
+        env:
+          PATHS: ${{ vars.MAQWI_AWS_RELEASE_PATHS }}
+          ENABLED: ${{ vars.MAQWI_AWS_DEPLOY_ENABLED }}
+        run: |
+          test "$ENABLED" = "true"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 - <<'PY'
+          import os, pathlib, re, subprocess, zipfile
+          paths = os.environ['PATHS'].splitlines()
+          assert paths and len(set(paths)) == len(paths), 'Expected unique approved source paths'
+          with zipfile.ZipFile('release.zip', 'x', compression=zipfile.ZIP_DEFLATED) as release:
+              release.writestr('_commit', os.environ['GITHUB_SHA'])
+              for name in paths:
+                  assert re.fullmatch(r'wp-content/(themes/maqwi-organics|plugins/maqwi-store-core)/[A-Za-z0-9_/-]+(?:\.[A-Za-z0-9_-]+)+', name), name
+                  assert '..' not in pathlib.PurePosixPath(name).parts, name
+                  source = subprocess.check_output(['git', 'show', f'HEAD:{name}'])
+                  release.writestr(name, source)
+          PY
+      - name: Send archive to the restricted AWS deployment command
+        env:
+          HOST: ${{ vars.MAQWI_AWS_HOST }}
+          KNOWN_HOSTS: ${{ vars.MAQWI_AWS_KNOWN_HOSTS }}
+          SSH_KEY: ${{ secrets.MAQWI_AWS_DEPLOY_KEY }}
+        run: |
+          umask 077
+          sshdir=$(mktemp -d)
+          trap 'rm -rf -- "$sshdir"' EXIT
+          test -n "$SSH_KEY"
+          test -n "$KNOWN_HOSTS"
+          [[ "$HOST" =~ ^[a-zA-Z0-9.-]+$ ]]
+          printf '%s\n' "$SSH_KEY" > "$sshdir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$sshdir/known_hosts"
+          ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$sshdir/known_hosts" -i "$sshdir/key" "maqwi_deploy@$HOST" < release.zip

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+for user in maqwi_preview maqwi_prod; do
+    uid=$(id -u "$user")
+    for fw in iptables ip6tables; do
+        "$fw" -w -C OUTPUT -m owner --uid-owner "$uid" -j REJECT 2>/dev/null || "$fw" -w -I OUTPUT 1 -m owner --uid-owner "$uid" -j REJECT
+    done
+done
