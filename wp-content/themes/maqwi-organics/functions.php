@@ -235,6 +235,24 @@ add_action( 'wp_head', function () {
     echo '<meta name="twitter:card" content="summary_large_image">' . "\n";
 }, 5 );
 
+/** Hide a native tab when it only repeats the pack selector or displays an empty weight. */
+add_filter( 'woocommerce_product_tabs', static function ( $tabs ) {
+    global $product;
+    $catalogue = array( 'maqwi-honey', 'maqwi-desi-ghee', 'maqwi-achaar', 'maqwi-itar', 'maqwi-honey-spoons' );
+    if ( ! $product instanceof WC_Product_Variable || ! in_array( $product->get_slug(), $catalogue, true ) ||
+        '' !== (string) $product->get_weight() || $product->has_dimensions() ) {
+        return $tabs;
+    }
+    foreach ( $product->get_attributes() as $attribute ) {
+        if ( $attribute->get_visible() && ( ! $attribute->get_variation() ||
+            ! in_array( sanitize_title( $attribute->get_name() ), array( 'size', 'pack', 'pa_size', 'pa_pack' ), true ) ) ) {
+            return $tabs;
+        }
+    }
+    unset( $tabs['additional_information'] );
+    return $tabs;
+}, 95 );
+
 /** Stay in the current homepage document, including normal host query redirects. */
 function maqwi_home_anchor( $anchor ) {
     return is_front_page() ? '#' . $anchor : home_url( '/#' . $anchor );

@@ -1,0 +1,10 @@
+[Unit]
+Description=Maqwi private application egress safeguards
+After=ufw.service network.target
+Before=php8.3-fpm.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/maqwi-isolation
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target

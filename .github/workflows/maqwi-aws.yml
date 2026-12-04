@@ -28,8 +28,11 @@ jobs:
           php tests/store-core.php
           php tests/catalogue.php
           python3 tests/deploy_plugin.py
-          python3 -m py_compile ops/aws/deploy.py ops/aws/mail/maqwi-resend-relay
+          python3 -m py_compile ops/aws/deploy.py ops/aws/mail/maqwi-resend-relay ops/aws/inspect-cloudflare.py
           bash -n ops/aws/backup.sh
+          bash -n ops/aws/guards/manage.sh
+          bash -n ops/aws/prepare-github-environment.sh
+          sh -n ops/aws/guards/maqwi-isolation
   deploy:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_commit == github.sha
     needs: validate
